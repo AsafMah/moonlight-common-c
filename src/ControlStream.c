@@ -6,6 +6,7 @@
 #include "Ds5HapticsIrStream.h"
 #include "HostSessionStateStream.h"
 #include "RemoteTextContextStream.h"
+#include "Ds5ControlExtension.h"
 
 #include <math.h>
 #include <stdatomic.h>
@@ -113,6 +114,8 @@ static uint32_t currentResolutionHeight = 0;
 
 // Sunshine unified dynamic parameter change payload types (see Sunshine src/video.h)
 #define SS_DYNAMIC_PARAM_TYPE_RESOLUTION 0
+#define SS_DYNAMIC_PARAM_TYPE_FPS 1
+#define SS_DYNAMIC_PARAM_TYPE_BITRATE 2
 #define SS_DYNAMIC_PARAM_TYPE_CLIENT_SDR_WHITE_NITS 9
 
 static int intervalGoodFrameCount;
@@ -177,6 +180,8 @@ static int controlTransportError(int fallback) {
 #define IDX_DS5_HAPTICS_PCM 22
 #define IDX_DS5_HAPTICS_IR_V2 23
 #define IDX_REMOTE_TEXT_CONTEXT 24
+#define IDX_DS5_OUTPUT_EXTENSION 25
+#define IDX_DS5_INPUT_STATUS 26
 
 static CURSOR_STREAM_STATE cursorReassembly;
 
@@ -210,6 +215,8 @@ static const short packetTypesGen3[] = {
     -1,     // DualSense haptics PCM (unused)
     -1,     // DualSense haptics IR v2 (unused)
     -1,     // Remote text context (unused)
+    -1,     // DualSense output extension (unused)
+    -1,     // DualSense input status (unused)
 };
 static const short packetTypesGen4[] = {
     0x0606, // Start A (Gen4 uses IDR request here)
@@ -237,6 +244,8 @@ static const short packetTypesGen4[] = {
     -1,     // DualSense haptics PCM (unused)
     -1,     // DualSense haptics IR v2 (unused)
     -1,     // Remote text context (unused)
+    -1,     // DualSense output extension (unused)
+    -1,     // DualSense input status (unused)
 };
 static const short packetTypesGen5[] = {
     0x0305, // Start A
@@ -264,6 +273,8 @@ static const short packetTypesGen5[] = {
     -1,     // DualSense haptics PCM (unused)
     -1,     // DualSense haptics IR v2 (unused)
     -1,     // Remote text context (unused)
+    -1,     // DualSense output extension (unused)
+    -1,     // DualSense input status (unused)
 };
 static const short packetTypesGen7[] = {
     0x0305, // Start A
@@ -291,6 +302,8 @@ static const short packetTypesGen7[] = {
     -1,     // DualSense haptics PCM (unused)
     -1,     // DualSense haptics IR v2 (unused)
     -1,     // Remote text context (unused)
+    -1,     // DualSense output extension (unused)
+    -1,     // DualSense input status (unused)
 };
 static const short packetTypesGen7Enc[] = {
     0x0305, // Start A (index 0)
@@ -318,6 +331,8 @@ static const short packetTypesGen7Enc[] = {
     0x550A, // Authored DualSense haptics PCM (Sunshine protocol extension) (index 22)
     0x550B, // Device-independent DualSense haptics IR v2 (Sunshine protocol extension) (index 23)
     0x550C, // Remote text context (Sunshine protocol extension) (index 24)
+    0x5515, // DualSense output extension, host to client (Sunshine protocol extension) (index 25)
+    0x5516, // DualSense input status, client to host (Sunshine protocol extension) (index 26)
 };
 
 static const char requestIdrFrameGen3[] = { 0, 0 };
@@ -357,6 +372,8 @@ static const short payloadLengthsGen3[] = {
     -1,                          // DualSense haptics PCM (variable-length)
     -1,                          // DualSense haptics IR v2 (fixed payload, validated by parser)
     -1,                          // Remote text context (fixed payload, validated by parser)
+    -1,                          // DualSense output extension (fixed payload, validated by parser)
+    -1,                          // DualSense input status (fixed payload, validated by parser)
 };
 static const short payloadLengthsGen4[] = {
     sizeof(requestIdrFrameGen4), // Start A (Gen4 uses IDR request here)
@@ -384,6 +401,8 @@ static const short payloadLengthsGen4[] = {
     -1,                          // DualSense haptics PCM (variable-length)
     -1,                          // DualSense haptics IR v2 (fixed payload, validated by parser)
     -1,                          // Remote text context (fixed payload, validated by parser)
+    -1,                          // DualSense output extension (fixed payload, validated by parser)
+    -1,                          // DualSense input status (fixed payload, validated by parser)
 };
 static const short payloadLengthsGen5[] = {
     sizeof(startAGen5), // Start A
@@ -411,6 +430,8 @@ static const short payloadLengthsGen5[] = {
     -1,                 // DualSense haptics PCM (variable-length)
     -1,                 // DualSense haptics IR v2 (fixed payload, validated by parser)
     -1,                 // Remote text context (fixed payload, validated by parser)
+    -1,                 // DualSense output extension (fixed payload, validated by parser)
+    -1,                 // DualSense input status (fixed payload, validated by parser)
 };
 static const short payloadLengthsGen7[] = {
     sizeof(startAGen5), // Start A
@@ -438,6 +459,8 @@ static const short payloadLengthsGen7[] = {
     -1,                 // DualSense haptics PCM (variable-length)
     -1,                 // DualSense haptics IR v2 (fixed payload, validated by parser)
     -1,                 // Remote text context (fixed payload, validated by parser)
+    -1,                 // DualSense output extension (fixed payload, validated by parser)
+    -1,                 // DualSense input status (fixed payload, validated by parser)
 };
 static const short payloadLengthsGen7Enc[] = {
     sizeof(startAGen5),             // Start A
@@ -465,6 +488,8 @@ static const short payloadLengthsGen7Enc[] = {
     -1,                             // DualSense haptics PCM (variable-length)
     -1,                             // DualSense haptics IR v2 (fixed payload, validated by parser)
     -1,                             // Remote text context (fixed payload, validated by parser)
+    -1,                             // DualSense output extension (fixed payload, validated by parser)
+    -1,                             // DualSense input status (fixed payload, validated by parser)
 };
 
 static const char* preconstructedPayloadsGen3[] = {
@@ -493,6 +518,8 @@ static const char* preconstructedPayloadsGen3[] = {
     NULL,                // IDX_DS5_HAPTICS_PCM
     NULL,                // IDX_DS5_HAPTICS_IR_V2
     NULL,                // IDX_REMOTE_TEXT_CONTEXT
+    NULL,                // IDX_DS5_OUTPUT_EXTENSION
+    NULL,                // IDX_DS5_INPUT_STATUS
 };
 static const char* preconstructedPayloadsGen4[] = {
     requestIdrFrameGen4, // IDX_START_A
@@ -520,6 +547,8 @@ static const char* preconstructedPayloadsGen4[] = {
     NULL,                // IDX_DS5_HAPTICS_PCM
     NULL,                // IDX_DS5_HAPTICS_IR_V2
     NULL,                // IDX_REMOTE_TEXT_CONTEXT
+    NULL,                // IDX_DS5_OUTPUT_EXTENSION
+    NULL,                // IDX_DS5_INPUT_STATUS
 };
 static const char* preconstructedPayloadsGen5[] = {
     startAGen5, // IDX_START_A
@@ -531,6 +560,8 @@ static const char* preconstructedPayloadsGen5[] = {
     NULL, // IDX_DS5_HAPTICS_PCM
     NULL, // IDX_DS5_HAPTICS_IR_V2
     NULL, // IDX_REMOTE_TEXT_CONTEXT
+    NULL, // IDX_DS5_OUTPUT_EXTENSION
+    NULL, // IDX_DS5_INPUT_STATUS
 };
 static const char* preconstructedPayloadsGen7[] = {
     startAGen5, // IDX_START_A
@@ -542,6 +573,8 @@ static const char* preconstructedPayloadsGen7[] = {
     NULL, // IDX_DS5_HAPTICS_PCM
     NULL, // IDX_DS5_HAPTICS_IR_V2
     NULL, // IDX_REMOTE_TEXT_CONTEXT
+    NULL, // IDX_DS5_OUTPUT_EXTENSION
+    NULL, // IDX_DS5_INPUT_STATUS
 };
 static const char* preconstructedPayloadsGen7Enc[] = {
     startAGen5,             // IDX_START_A
@@ -569,6 +602,8 @@ static const char* preconstructedPayloadsGen7Enc[] = {
     NULL,                   // IDX_DS5_HAPTICS_PCM
     NULL,                   // IDX_DS5_HAPTICS_IR_V2
     NULL,                   // IDX_REMOTE_TEXT_CONTEXT
+    NULL,                   // IDX_DS5_OUTPUT_EXTENSION
+    NULL,                   // IDX_DS5_INPUT_STATUS
 };
 
 static short* packetTypes;
@@ -1518,6 +1553,11 @@ static void processCursorUpdate(const char* payload, int payloadLength) {
 
 static void dispatchDs5HapticsPcm(const LI_DS5_HAPTICS_PCM_FRAME* frame, void* context) {
     (void)context;
+    // A client that did not offer pad-audio expects two channels. A host that
+    // sends four anyway is not served.
+    if (frame->channelCount != 2 && Ds5PadAudioOfferMode != LI_DS5_PAD_AUDIO_PCM) {
+        return;
+    }
     ListenerCallbacks.ds5HapticsPcm(frame);
 }
 
@@ -1529,6 +1569,29 @@ static void dispatchDs5HapticsIrV2(const LI_DS5_HAPTICS_IR_FRAME_V2* frame, void
 static void dispatchDs5HapticsIrExtended(const LI_DS5_HAPTICS_IR_EXTENDED_FRAME* frame, void* context) {
     (void)context;
     ListenerCallbacks.ds5HapticsIrExtended(frame);
+}
+
+// 0x5515: the whole body is validated before any field reaches the client; a
+// malformed body is dropped without a partial application.
+static void processDs5OutputExtension(const uint8_t* payload, int payloadLength) {
+    DS5EXT_OUTPUT decoded;
+    LI_DS5_OUTPUT_EXTENSION output;
+
+    if (Ds5OutputExtensionCallback == NULL || payloadLength <= 0 ||
+            !ds5ExtDecodeOutput(payload, (size_t)payloadLength, &decoded)) {
+        return;
+    }
+    output.controllerNumber = decoded.controllerNumber;
+    output.validMask = decoded.validMask;
+    output.playerLedMask = decoded.playerLedMask;
+    output.muteLed = decoded.muteLed;
+    output.speakerVolume = decoded.speakerVolume;
+    output.headphoneVolume = decoded.headphoneVolume;
+    output.micVolume = decoded.micVolume;
+    output.micMute = decoded.micMute;
+    output.audioRouting = decoded.audioRouting;
+    output.lightbarBrightness = decoded.lightbarBrightness;
+    Ds5OutputExtensionCallback(&output);
 }
 
 static void processRemoteTextContext(const uint8_t* payload, int payloadLength) {
@@ -1861,6 +1924,10 @@ static void controlReceiveThreadFunc(void* context) {
                                                                dispatchDs5HapticsIrExtended, NULL);
                     }
                 }
+            }
+            else if (ctlHdr->type == packetTypes[IDX_DS5_OUTPUT_EXTENSION]) {
+                processDs5OutputExtension((const uint8_t*)(ctlHdr + 1),
+                                          packetLength - (int)sizeof(*ctlHdr));
             }
             else if (ctlHdr->type == packetTypes[IDX_REMOTE_TEXT_CONTEXT]) {
                 if (packetLength > (int)sizeof(*ctlHdr)) {
@@ -2290,6 +2357,39 @@ int LiSendClipboardData(const void* payload, int length) {
     return 0;
 }
 
+// 0x5516, client to host. Sent only to a host that declared input-status=1 in
+// x-ss-general.ds5Extensions.
+int LiSendDs5InputStatus(uint16_t controllerNumber, uint32_t validMask, uint8_t headsetPresent,
+                         uint8_t microphonePresent, uint8_t microphoneMuted) {
+    DS5EXT_INPUT_STATUS status;
+    uint8_t body[DS5EXT_INPUT_STATUS_BODY_BYTES];
+
+    status.controllerNumber = controllerNumber;
+    status.validMask = validMask;
+    status.headsetPresent = headsetPresent;
+    status.microphonePresent = microphonePresent;
+    status.microphoneMuted = microphoneMuted;
+    if (ds5ExtEncodeInputStatus(&status, body, sizeof(body)) == 0) {
+        return -1;
+    }
+    if (!IS_SUNSHINE() || (Ds5ExtensionMask & DS5EXT_MASK_INPUT_STATUS_V1) == 0 ||
+            packetTypes == NULL || packetTypes[IDX_DS5_INPUT_STATUS] == -1) {
+        return LI_ERR_UNSUPPORTED;
+    }
+    if (stopping || peer == NULL || peer->state != ENET_PEER_STATE_CONNECTED) {
+        return -3;
+    }
+    if (!sendMessageAndForget(packetTypes[IDX_DS5_INPUT_STATUS], (int)sizeof(body), body,
+                              CTRL_CHANNEL_GENERIC, ENET_PACKET_FLAG_RELIABLE, false)) {
+        return -4;
+    }
+    return 0;
+}
+
+uint32_t LiGetHostDs5Extensions(void) {
+    return Ds5ExtensionMask;
+}
+
 int LiRequestResolutionChange(int width, int height) {
     uint32_t payload[3];
 
@@ -2310,6 +2410,42 @@ int LiRequestResolutionChange(int width, int height) {
     payload[2] = LE32((uint32_t)height);
     return sendMessageAndForget(packetTypes[IDX_DYNAMIC_PARAM_CHANGE], sizeof(payload), payload,
                                 CTRL_CHANNEL_GENERIC, ENET_PACKET_FLAG_RELIABLE, false) ? 0 : -4;
+}
+
+// Sends a single-value dynamic parameter (0x5506): the subtype word followed by
+// one 32-bit value. Applies the same gates as LiRequestResolutionChange().
+static int sendDynamicParam(uint32_t subtype, uint32_t value) {
+    uint32_t payload[2];
+
+    if (!IS_SUNSHINE() || !encryptedControlStream || AppVersionQuad[0] < 5 ||
+            packetTypes == NULL || packetTypes[IDX_DYNAMIC_PARAM_CHANGE] == -1) {
+        return -2;
+    }
+    if (stopping || peer == NULL || peer->state != ENET_PEER_STATE_CONNECTED) {
+        return -3;
+    }
+
+    payload[0] = LE32(subtype);
+    payload[1] = LE32(value);
+    return sendMessageAndForget(packetTypes[IDX_DYNAMIC_PARAM_CHANGE], sizeof(payload), payload,
+                                CTRL_CHANNEL_GENERIC, ENET_PACKET_FLAG_RELIABLE, false) ? 0 : -4;
+}
+
+int LiSendStreamBitrate(int kbps) {
+    if (kbps < 1 || kbps > LI_STREAM_BITRATE_MAX_KBPS) {
+        return -1;
+    }
+    return sendDynamicParam(SS_DYNAMIC_PARAM_TYPE_BITRATE, (uint32_t)kbps);
+}
+
+int LiSendStreamFramerate(float fps) {
+    uint32_t bits;
+
+    if (!isfinite(fps) || fps <= 0.0f || fps > LI_STREAM_FRAMERATE_MAX) {
+        return -1;
+    }
+    memcpy(&bits, &fps, sizeof(bits));
+    return sendDynamicParam(SS_DYNAMIC_PARAM_TYPE_FPS, bits);
 }
 
 int LiSendClientSdrWhiteNits(float nits) {

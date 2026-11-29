@@ -62,6 +62,28 @@ def allocation_errors(definitions, registry):
 
 
 class ProtocolRegistryTests(unittest.TestCase):
+    def test_reconciled_high_bit_allocations_are_stable(self):
+        expected = {
+            "ML_FF_HOST_RESTART": 0x1000,
+            "LI_FF_HOST_RESTART": 0x1000,
+            "LI_FF_CLIENT_RESOLUTION_CHANGE": 0x2000,
+            "ML_FF_BITRATE_CALLBACK": 0x4000,
+            "LI_FF_BITRATE_CALLBACK": 0x4000,
+            "ML_FF_ENDPOINT_AUTO_REFRESH": 0x8000,
+            "LI_FF_ENDPOINT_AUTO_REFRESH": 0x8000,
+        }
+        definitions = []
+        for path in sorted((ROOT / "src").glob("*.h")):
+            definitions.extend(header_flags(path.read_text(encoding="utf-8")))
+        for path in sorted((ROOT / "src").glob("*.c")):
+            definitions.extend(header_flags(path.read_text(encoding="utf-8")))
+        registry = dict(registry_flags(
+            (ROOT / "docs" / "protocol-extension-registry.md").read_text(encoding="utf-8")
+        ))
+        for name, value in expected.items():
+            self.assertIn((name, value), definitions)
+            self.assertEqual(value, registry.get(name), name)
+
     def test_feature_allocations(self):
         definitions = []
         for path in sorted((ROOT / "src").glob("*.h")):

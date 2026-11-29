@@ -23,8 +23,10 @@ extern "C" {
  *   32..47 challenge nonce
  *   48..63 first 128 bits of HMAC-SHA-256 over bytes 0..47
  *
- * The HMAC key is derived per RTSP session from the existing RI key. A new
- * UDP endpoint is accepted only after an authenticated challenge/response.
+ * The HMAC key is derived per RTSP session from the existing RI key. Authenticated
+ * probes and acknowledgements provide endpoint-health observations; this client
+ * implementation does not replace its bound media sockets. Challenge/response
+ * remains an optional acknowledgement path.
  */
 #define LI_ER_VERSION 1
 #define LI_ER_PACKET_SIZE 64

@@ -260,6 +260,16 @@ if (BUILD_TESTING)
       target_compile_options(controller-motion-queue-tests PRIVATE /std:c11 /experimental:c11atomics)
     endif()
     add_test(NAME controller-motion-queue-tests COMMAND controller-motion-queue-tests)
+    # This test includes the control stream and drives it over loopback ENet.
+    add_executable(stream-runtime-param-tests tests/StreamRuntimeParamTest.c)
+    target_include_directories(stream-runtime-param-tests PRIVATE src enet/include)
+    target_link_libraries(stream-runtime-param-tests PRIVATE moonlight-common-c)
+    target_compile_definitions(stream-runtime-param-tests PRIVATE LC_DEBUG HAS_SOCKLEN_T)
+    if(MSVC)
+      target_compile_options(stream-runtime-param-tests PRIVATE /std:c11 /experimental:c11atomics)
+    endif()
+    add_test(NAME stream-runtime-param-tests COMMAND stream-runtime-param-tests)
+    set_tests_properties(stream-runtime-param-tests PROPERTIES TIMEOUT 20)
     add_executable(pyrowave-decode-unit-tests tests/PyrowaveDecodeUnitTest.c)
     target_include_directories(pyrowave-decode-unit-tests PRIVATE
       enet/include $<TARGET_PROPERTY:moonlight-common-c,INCLUDE_DIRECTORIES>)
@@ -343,6 +353,15 @@ if (BUILD_TESTING)
   endif()
   add_test(NAME remote-text-context-protocol-golden-tests COMMAND remote-text-context-protocol-golden-tests)
 
+  add_executable(ds5-control-extension-tests tests/Ds5ControlExtensionTest.c)
+  target_include_directories(ds5-control-extension-tests PRIVATE src)
+  if(MSVC)
+    target_compile_options(ds5-control-extension-tests PRIVATE /W3 /WX)
+  else()
+    target_compile_options(ds5-control-extension-tests PRIVATE -Wall -Wextra -Werror)
+  endif()
+  add_test(NAME ds5-control-extension-tests COMMAND ds5-control-extension-tests)
+
   add_executable(ds5-haptics-protocol-golden-tests
     tests/Ds5HapticsStreamGoldenTest.c
     src/Ds5HapticsStream.c
@@ -386,6 +405,16 @@ if (BUILD_TESTING)
       $<TARGET_PROPERTY:moonlight-common-c,COMPILE_OPTIONS>)
     target_link_libraries(ds5-haptics-negotiation-tests PRIVATE moonlight-common-c)
     add_test(NAME ds5-haptics-negotiation-tests COMMAND ds5-haptics-negotiation-tests)
+    # This test includes the control stream to reach its packet tables.
+    add_executable(ds5-extension-negotiation-tests tests/Ds5ExtensionNegotiationTest.c)
+    target_include_directories(ds5-extension-negotiation-tests PRIVATE
+      enet/include $<TARGET_PROPERTY:moonlight-common-c,INCLUDE_DIRECTORIES>)
+    target_compile_definitions(ds5-extension-negotiation-tests PRIVATE
+      $<TARGET_PROPERTY:moonlight-common-c,COMPILE_DEFINITIONS>)
+    target_compile_options(ds5-extension-negotiation-tests PRIVATE
+      $<TARGET_PROPERTY:moonlight-common-c,COMPILE_OPTIONS>)
+    target_link_libraries(ds5-extension-negotiation-tests PRIVATE moonlight-common-c)
+    add_test(NAME ds5-extension-negotiation-tests COMMAND ds5-extension-negotiation-tests)
   endif()
 
   add_executable(pyrowave-protocol-golden-tests

@@ -26,8 +26,9 @@ static RTP_VIDEO_QUEUE queue;
 static uint32_t connLastSeen;
 static uint32_t connCountedFrames;
 
-void testQueueRtpPacket(PRTPV_QUEUE_ENTRY entry) {
+bool testQueueRtpPacket(PRTPV_QUEUE_ENTRY entry) {
     free(entry->packet);
+    return true;
 }
 void testConnectionSawFrame(uint32_t frameIndex) {
     if (connLastSeen != 0) {

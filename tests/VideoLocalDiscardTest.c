@@ -81,7 +81,9 @@ static void receiveAv1Frame(uint32_t frame, bool idr) {
     payload[3] = idr ? 2 : 1;       // IDR or P frame
     payload[4] = 8 + 4;             // last packet payload length, header included
     payload[8] = (uint8_t)frame;
-    processRtpPayload(header, (int)sizeof(packet), 1000 * frame, 0, 0, NULL);
+    bool packetAccepted;
+    processRtpPayload(header, (int)sizeof(packet), 1000 * frame, 0, 0, NULL, &packetAccepted);
+    (void)packetAccepted;
 }
 
 static int pollFrame(int expectedFrame, int drStatus) {

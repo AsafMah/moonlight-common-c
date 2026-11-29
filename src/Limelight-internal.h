@@ -26,6 +26,11 @@ extern int AppVersionQuad[4];
 extern STREAM_CONFIGURATION StreamConfig;
 extern CONNECTION_LISTENER_CALLBACKS ListenerCallbacks;
 extern ConnListenerRemoteTextContext RemoteTextContextCallback;
+extern ConnListenerDs5OutputExtension Ds5OutputExtensionCallback;
+// DS5EXT_MASK_* directions the host declared in x-ss-general.ds5Extensions
+extern uint32_t Ds5ExtensionMask;
+// LI_DS5_PAD_AUDIO_*: what LiSetDs5PadAudioOffer() asked the next connection to offer
+extern int Ds5PadAudioOfferMode;
 extern DECODER_RENDERER_CALLBACKS VideoCallbacks;
 extern AUDIO_RENDERER_CALLBACKS AudioCallbacks;
 extern int NegotiatedVideoFormat;
@@ -130,7 +135,8 @@ extern bool HostRestartHostSupported;
 extern bool HostRestartNegotiated;
 bool liIsHostRestartProtocolSupported(const char* sdp, bool isSunshine);
 extern ConnListenerHostSessionState HostSessionStateCallback;
-#define ML_FF_ENDPOINT_AUTO_REFRESH 0x8000 // Client requests authenticated endpoint migration v1
+#define ML_FF_ENDPOINT_AUTO_REFRESH 0x8000 // Client requests authenticated endpoint refresh v1
+#define ML_FF_BITRATE_CALLBACK 0x4000 // Reserved: client accepts host runtime bitrate updates on 0x5506 (not offered yet)
 extern bool EndpointRefreshRequested;
 void LiSetEndpointAutoRefreshEnabled(bool enabled);
 
@@ -180,7 +186,7 @@ int performRtspHandshake(PSERVER_INFORMATION serverInfo);
 
 void initializeVideoDepacketizer(int pktSize);
 void destroyVideoDepacketizer(void);
-void queueRtpPacket(PRTPV_QUEUE_ENTRY queueEntry);
+bool queueRtpPacket(PRTPV_QUEUE_ENTRY queueEntry);
 void stopVideoDepacketizer(void);
 void requestDecoderRefresh(void);
 void notifyFrameLost(unsigned int frameNumber, bool speculative);
