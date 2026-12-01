@@ -138,6 +138,18 @@ SOCKET bindUdpSocket(int addressFamily, struct sockaddr_storage* localAddr, SOCK
 int enableNoDelay(SOCKET s);
 int setSocketNonBlocking(SOCKET s, bool enabled);
 int recvUdpSocket(SOCKET s, char* buffer, int size, bool useSelect);
+#if defined(LC_WINDOWS) && !defined(NXDK)
+#include <mswsock.h>
+#endif
+typedef struct {
+    bool enabled;
+    uint8_t codepoint;
+#if defined(LC_WINDOWS) && !defined(NXDK)
+    LPFN_WSARECVMSG recvMsg;
+#endif
+} LI_ECN_READER;
+void enableUdpEcn(SOCKET s, int family, LI_ECN_READER* reader);
+int recvUdpSocketEcn(SOCKET s, char* buffer, int size, bool useSelect, LI_ECN_READER* reader);
 void shutdownTcpSocket(SOCKET s);
 int setNonFatalRecvTimeoutMs(SOCKET s, int timeoutMs);
 void closeSocket(SOCKET s);

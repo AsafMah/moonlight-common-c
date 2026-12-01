@@ -90,7 +90,8 @@ int pollSockets(struct pollfd* fds, int count, int timeout) {
     }
     return result;
 }
-int recvUdpSocket(SOCKET socketValue, char* buffer, int size, bool useSelect) {
+int recvUdpSocketEcn(SOCKET socketValue, char* buffer, int size, bool useSelect, LI_ECN_READER* reader) {
+    (void)reader;
     (void)useSelect;
     struct pollfd readable = { .fd = socketValue, .events = POLLIN };
     if (pollSockets(&readable, 1, 0) <= 0) {

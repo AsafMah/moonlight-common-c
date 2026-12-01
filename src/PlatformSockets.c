@@ -180,7 +180,93 @@ bool isSocketReadable(SOCKET s) {
     return true;
 }
 
+void enableUdpEcn(SOCKET s, int family, LI_ECN_READER* reader) {
+    memset(reader, 0, sizeof(*reader));
+#if defined(LC_WINDOWS) && !defined(NXDK) && defined(IP_ECN)
+    int on = 1;
+    GUID id = WSAID_WSARECVMSG;
+    DWORD bytes;
+    if (WSAIoctl(s, SIO_GET_EXTENSION_FUNCTION_POINTER, &id, sizeof(id), &reader->recvMsg,
+                 sizeof(reader->recvMsg), &bytes, NULL, NULL) != 0) return;
+    reader->enabled = setsockopt(s, IPPROTO_IP, IP_ECN, (const char*)&on, sizeof(on)) == 0;
+    if (family == AF_INET6 && setsockopt(s, IPPROTO_IPV6, IPV6_ECN, (const char*)&on, sizeof(on)) == 0) {
+        reader->enabled = true;
+    }
+#elif defined(__linux__) || defined(__APPLE__) || defined(__FreeBSD__)
+    int on = 1;
+#ifdef IP_RECVTOS
+    reader->enabled = setsockopt(s, IPPROTO_IP, IP_RECVTOS, &on, sizeof(on)) == 0;
+#endif
+#ifdef IPV6_RECVTCLASS
+    if (family == AF_INET6 && setsockopt(s, IPPROTO_IPV6, IPV6_RECVTCLASS, &on, sizeof(on)) == 0) {
+        reader->enabled = true;
+    }
+#endif
+#endif
+}
+
+static int recvDatagram(SOCKET s, char* buffer, int size, LI_ECN_READER* reader) {
+    if (reader && reader->enabled) {
+        reader->codepoint = 0;
+#if defined(LC_WINDOWS) && !defined(NXDK) && defined(IP_ECN)
+        union { WSACMSGHDR align; char bytes[128]; } control;
+        WSABUF buf = { (ULONG)size, buffer };
+        WSAMSG msg = { 0 };
+        msg.lpBuffers = &buf;
+        msg.dwBufferCount = 1;
+        msg.Control.buf = control.bytes;
+        msg.Control.len = sizeof(control.bytes);
+        DWORD received;
+        if (reader->recvMsg(s, &msg, &received, NULL, NULL) == 0) {
+            for (WSACMSGHDR* c = WSA_CMSG_FIRSTHDR(&msg); c; c = WSA_CMSG_NXTHDR(&msg, c)) {
+                if (((c->cmsg_level == IPPROTO_IP && c->cmsg_type == IP_ECN) ||
+                     (c->cmsg_level == IPPROTO_IPV6 && c->cmsg_type == IPV6_ECN)) &&
+                    c->cmsg_len >= WSA_CMSG_LEN(sizeof(int))) {
+                    int bits;
+                    memcpy(&bits, WSA_CMSG_DATA(c), sizeof(bits));
+                    reader->codepoint = bits & 3;
+                }
+            }
+            return (int)received;
+        }
+        if (LastSocketError() != WSAEOPNOTSUPP && LastSocketError() != WSAEINVAL) return -1;
+#elif defined(__linux__) || defined(__APPLE__) || defined(__FreeBSD__)
+        union { struct cmsghdr align; char bytes[128]; } control;
+        struct iovec iov = { buffer, (size_t)size };
+        struct msghdr msg = { 0 };
+        msg.msg_iov = &iov;
+        msg.msg_iovlen = 1;
+        msg.msg_control = control.bytes;
+        msg.msg_controllen = sizeof(control.bytes);
+        int received = (int)recvmsg(s, &msg, 0);
+        if (received >= 0) {
+            for (struct cmsghdr* c = CMSG_FIRSTHDR(&msg); c; c = CMSG_NXTHDR(&msg, c)) {
+                if (c->cmsg_level == IPPROTO_IP && (c->cmsg_type == IP_TOS
+#ifdef IP_RECVTOS
+                    || c->cmsg_type == IP_RECVTOS
+#endif
+                    ) && c->cmsg_len >= CMSG_LEN(1)) reader->codepoint = CMSG_DATA(c)[0] & 3;
+                if (c->cmsg_level == IPPROTO_IPV6 && c->cmsg_type == IPV6_TCLASS &&
+                    c->cmsg_len >= CMSG_LEN(sizeof(int))) {
+                    int bits;
+                    memcpy(&bits, CMSG_DATA(c), sizeof(bits));
+                    reader->codepoint = bits & 3;
+                }
+            }
+            return received;
+        }
+        if (errno != EOPNOTSUPP && errno != EINVAL) return -1;
+#endif
+        reader->enabled = false;
+    }
+    return (int)recvfrom(s, buffer, size, 0, NULL, NULL);
+}
+
 int recvUdpSocket(SOCKET s, char* buffer, int size, bool useSelect) {
+    return recvUdpSocketEcn(s, buffer, size, useSelect, NULL);
+}
+
+int recvUdpSocketEcn(SOCKET s, char* buffer, int size, bool useSelect, LI_ECN_READER* reader) {
     int err;
 
     do {
@@ -197,13 +283,13 @@ int recvUdpSocket(SOCKET s, char* buffer, int size, bool useSelect) {
             }
 
             // This won't block since the socket is readable
-            err = (int)recvfrom(s, buffer, size, 0, NULL, NULL);
+            err = recvDatagram(s, buffer, size, reader);
         }
         else {
             // The caller has already configured a timeout on this
             // socket via SO_RCVTIMEO, so we can avoid a syscall
             // for each packet.
-            err = (int)recvfrom(s, buffer, size, 0, NULL, NULL);
+            err = recvDatagram(s, buffer, size, reader);
             if (err < 0 &&
                     (LastSocketError() == EWOULDBLOCK ||
                      LastSocketError() == EINTR ||

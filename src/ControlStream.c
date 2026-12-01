@@ -1,5 +1,6 @@
 #include "Limelight-internal.h"
 #include "ControlStreamPacket.h"
+#include "RtpCcfb.h"
 #include "CursorStream.h"
 #include "Ds5HapticsStream.h"
 #include "Ds5HapticsStateStream.h"
@@ -90,7 +91,10 @@ static ENetHost* client;
 static ENetPeer* peer;
 static PLT_MUTEX enetMutex;
 bool VideoFecControlSupported;
-static PLT_MUTEX fecSummaryMutex;
+bool VideoCcfbSupported;
+static CCFB_RECEIVER* videoCcfb;
+static uint64_t ccfbClockOffsetUs;
+static PLT_MUTEX videoFeedbackMutex;
 static uint32_t fecDataPackets, fecMissingPackets, fecSequence, fecLastFrame;
 static uint8_t fecLastBlock;
 static bool fecHasBlock;
@@ -626,7 +630,26 @@ int initializeControlStream(void) {
     LbqInitializeLinkedBlockingQueue(&frameFecStatusQueue, 8); // Limits number of frame status reports per periodic ping interval
     LbqInitializeLinkedBlockingQueue(&asyncCallbackQueue, 30);
     PltCreateMutex(&enetMutex);
-    PltCreateMutex(&fecSummaryMutex);
+    PltCreateMutex(&videoFeedbackMutex);
+    if (VideoCcfbSupported) {
+        videoCcfb = calloc(1, sizeof(*videoCcfb));
+        // Anchor the report clock once. Wall-clock adjustments during the
+        // session must not distort arrival offsets or spans between reports.
+        uint64_t wallUs;
+#if defined(LC_WINDOWS) && !defined(NXDK)
+        FILETIME ft;
+        GetSystemTimeAsFileTime(&ft);
+        wallUs = (((uint64_t)ft.dwHighDateTime << 32) | ft.dwLowDateTime) / 10 - 9435484800000000ULL;
+#elif defined(__3DS__)
+        wallUs = osGetTime() * 1000; // milliseconds since 1900
+#else
+        struct timeval tv;
+        gettimeofday(&tv, NULL);
+        wallUs = ((uint64_t)tv.tv_sec + 2208988800ULL) * 1000000 + tv.tv_usec;
+#endif
+        ccfbClockOffsetUs = wallUs - PltGetMicroseconds();
+        if (!videoCcfb) VideoCcfbSupported = false;
+    }
     fecDataPackets = fecMissingPackets = fecSequence = 0;
     fecHasBlock = false;
     fecLastSummaryMs = PltGetMillis();
@@ -708,7 +731,9 @@ void destroyControlStream(void) {
     freeBasicLbqList(LbqDestroyLinkedBlockingQueue(&asyncCallbackQueue));
     resetCursorReassembly();
 
-    PltDeleteMutex(&fecSummaryMutex);
+    PltDeleteMutex(&videoFeedbackMutex);
+    free(videoCcfb);
+    videoCcfb = NULL;
     PltDeleteMutex(&enetMutex);
 }
 
@@ -783,7 +808,7 @@ void connectionReceivedCompleteFrame(uint32_t frameIndex, bool frameIsLTR) {
 
 void connectionRecordFecBlock(uint32_t frame, uint8_t block, uint16_t data, uint16_t received) {
     if (!VideoFecControlSupported || !data || received > data) return;
-    PltLockMutex(&fecSummaryMutex);
+    PltLockMutex(&videoFeedbackMutex);
     if ((!fecHasBlock || frame != fecLastFrame || block != fecLastBlock) &&
         data <= 1000000U - fecDataPackets) {
         fecDataPackets += data;
@@ -792,7 +817,7 @@ void connectionRecordFecBlock(uint32_t frame, uint8_t block, uint16_t data, uint
         fecLastBlock = block;
         fecHasBlock = true;
     }
-    PltUnlockMutex(&fecSummaryMutex);
+    PltUnlockMutex(&videoFeedbackMutex);
 }
 
 void connectionSendFrameFecStatus(PSS_FRAME_FEC_STATUS fecStatus) {
@@ -1961,6 +1986,53 @@ static void controlReceiveThreadFunc(void* context) {
     }
 }
 
+void connectionRecordVideoPacket(uint16_t seq, uint32_t frame, uint64_t arrivalUs, uint8_t ecn) {
+    PltLockMutex(&videoFeedbackMutex);
+    ccfbRecord(videoCcfb, seq, frame, arrivalUs, ecn);
+    PltUnlockMutex(&videoFeedbackMutex);
+}
+
+static void sendVideoCcfbRange(int64_t begin, int64_t end, unsigned limit) {
+    uint8_t packet[CCFB_MAX_BYTES];
+    while (begin < end) {
+        PltLockMutex(&videoFeedbackMutex);
+        if (begin <= videoCcfb->highest - CCFB_HISTORY) begin = videoCcfb->highest - CCFB_HISTORY + 1;
+        int64_t remaining = end - begin;
+        if (remaining <= 0) {
+            PltUnlockMutex(&videoFeedbackMutex);
+            break;
+        }
+        uint16_t count = (uint16_t)(remaining < limit ? remaining : limit);
+        uint64_t now = PltGetMicroseconds();
+        size_t bytes = ccfbEncode(videoCcfb, begin, count, now, ccfbCompactNtp(ccfbClockOffsetUs + now), packet);
+        PltUnlockMutex(&videoFeedbackMutex);
+        // Advisory feedback is disposable; never retry or terminate video on failure.
+        (void)sendMessageEnet(SS_VIDEO_CCFB_PTYPE, (int)bytes, packet, CTRL_CHANNEL_GENERIC, ENET_PACKET_FLAG_UNSEQUENCED, false);
+        begin += count;
+    }
+}
+
+static void sendVideoCcfb(void) {
+    // Prefer new feedback and amortize sparse repairs over subsequent ticks.
+    CCFB_RANGE ranges[5];
+    unsigned count = 0;
+    PltLockMutex(&videoFeedbackMutex);
+    while (count < sizeof(ranges) / sizeof(ranges[0]) &&
+           ccfbTakeRange(videoCcfb, &ranges[count].begin, &ranges[count].end)) ++count;
+    PltUnlockMutex(&videoFeedbackMutex);
+    if (!count) return;
+
+    // Avoid ENet promoting an oversized unsequenced packet to reliable fragments.
+    const size_t overhead = sizeof(ENetProtocolHeader) + sizeof(ENetProtocolSendFragment) +
+        sizeof(enet_uint32) + sizeof(NVCTL_ENCRYPTED_PACKET_HEADER) +
+        AES_GCM_TAG_LENGTH + sizeof(NVCTL_ENET_PACKET_HEADER_V2);
+    PltLockMutex(&enetMutex);
+    unsigned limit = peer ? ccfbMetricLimit(peer->mtu, overhead) : 0;
+    PltUnlockMutex(&enetMutex);
+    if (!limit) return;
+    for (unsigned i = 0; i < count; ++i) sendVideoCcfbRange(ranges[i].begin, ranges[i].end, limit);
+}
+
 static void lossStatsThreadFunc(void* context) {
     BYTE_BUFFER byteBuffer;
 
@@ -1974,12 +2046,12 @@ static void lossStatsThreadFunc(void* context) {
         while (!PltIsThreadInterrupted(&lossStatsThread)) {
             if (VideoFecControlSupported && PltGetMillis() - fecLastSummaryMs >= 1000) {
                 SS_FEC_SUMMARY summary;
-                PltLockMutex(&fecSummaryMutex);
+                PltLockMutex(&videoFeedbackMutex);
                 summary.sequence = BE32(++fecSequence);
                 summary.dataPackets = BE32(fecDataPackets);
                 summary.missingDataPackets = BE32(fecMissingPackets);
                 fecDataPackets = fecMissingPackets = 0;
-                PltUnlockMutex(&fecSummaryMutex);
+                PltUnlockMutex(&videoFeedbackMutex);
                 fecLastSummaryMs = PltGetMillis();
                 if (summary.dataPackets && !sendMessageEnet(SS_FEC_SUMMARY_PTYPE, sizeof(summary), &summary,
                                                            CTRL_CHANNEL_GENERIC, 0, false)) {
@@ -2030,7 +2102,21 @@ static void lossStatsThreadFunc(void* context) {
             }
 
             // Wait a bit
-            PltSleepMsInterruptible(&lossStatsThread, PERIODIC_PING_INTERVAL_MS);
+            if (VideoCcfbSupported) {
+                uint64_t until = PltGetMillis() + PERIODIC_PING_INTERVAL_MS;
+                uint64_t now;
+                do {
+                    now = PltGetMillis();
+                    if (now >= until) break;
+                    uint64_t delay = until - now;
+                    PltSleepMsInterruptible(&lossStatsThread, (int)(delay < CCFB_INTERVAL_MS ? delay : CCFB_INTERVAL_MS));
+                    if (PltIsThreadInterrupted(&lossStatsThread)) break;
+                    sendVideoCcfb();
+                } while (true);
+            }
+            else {
+                PltSleepMsInterruptible(&lossStatsThread, PERIODIC_PING_INTERVAL_MS);
+            }
         }
     }
     else {

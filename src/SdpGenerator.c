@@ -1,5 +1,6 @@
 #include "Limelight-internal.h"
 #include "Ds5ControlExtension.h"
+#include "RtpCcfb.h"
 #include <inttypes.h>
 
 #define MAX_OPTION_NAME_LEN 128
@@ -429,6 +430,10 @@ static PSDP_OPTION getAttributesList(char*urlSafeAddr) {
     snprintf(payloadStr, sizeof(payloadStr), "%d", StreamConfig.packetSize);
     err |= addAttributeString(&optionHead, "x-nv-video[0].packetSize", payloadStr);
 
+    VideoCcfbSupported = VideoCcfbSupported && (EncryptionFeaturesEnabled & SS_ENC_CONTROL_V2);
+    if (VideoCcfbSupported) {
+        err |= addAttributeString(&optionHead, CCFB_CLIENT_ATTRIBUTE, "1");
+    }
     if (VideoFecControlSupported) {
         snprintf(payloadStr, sizeof(payloadStr), "%d", StreamConfig.videoFecPercentage);
         err |= addAttributeString(&optionHead, "x-ml-video.fecPercentage", payloadStr);

@@ -4,6 +4,7 @@
 #include "EndpointRefreshProtocol.h"
 
 typedef struct _LI_ENDPOINT_REFRESH {
+    LI_ECN_READER ecn;
     bool initialized;
     bool receiving;
     bool suspect;

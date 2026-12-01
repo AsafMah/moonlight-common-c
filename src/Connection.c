@@ -314,6 +314,7 @@ int LiStartConnection(PSERVER_INFORMATION serverInfo, PSTREAM_CONFIGURATION stre
     NegotiatedVideoFormat = 0;
     VideoFecControlSupported = false;
     Ds5ExtensionMask = 0;
+    VideoCcfbSupported = false;
     memcpy(&StreamConfig, streamConfig, sizeof(StreamConfig));
     RemoteAddrString = strdup(serverInfo->address);
     if (StreamConfig.videoFecPercentage < -2 || StreamConfig.videoFecPercentage > 100) {

@@ -172,7 +172,7 @@ void LiErClientMedia(LI_ENDPOINT_REFRESH* state) {
 
 int LiErClientRecv(LI_ENDPOINT_REFRESH* state, SOCKET* socket, char* packet, int size, bool useSelect) {
     if (!state->initialized || !LiIsEndpointAutoRefreshEnabled()) {
-        return recvUdpSocket(*socket, packet, size, useSelect);
+        return recvUdpSocketEcn(*socket, packet, size, useSelect, &state->ecn);
     }
     uint64_t receiveTime = PltGetMillis();
     if (!state->receiving) {
@@ -182,7 +182,7 @@ int LiErClientRecv(LI_ENDPOINT_REFRESH* state, SOCKET* socket, char* packet, int
         PltUnlockMutex(&state->mutex);
     }
     maintain(state);
-    int length = recvUdpSocket(state->active, packet, size, useSelect);
+    int length = recvUdpSocketEcn(state->active, packet, size, useSelect, &state->ecn);
     receiveTime = PltGetMillis();
     if (length <= 0) {
         if (length < 0) {
