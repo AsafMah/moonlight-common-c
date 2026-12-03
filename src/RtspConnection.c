@@ -1376,6 +1376,9 @@ int performRtspHandshake(PSERVER_INFORMATION serverInfo) {
                     pyrowaveRequiredCapabilities,
                     &pyrowaveNegotiatedCapabilities) == LI_PYROWAVE_NEGOTIATION_OK) {
             NegotiatedVideoFormat = VIDEO_FORMAT_PYROWAVE;
+            if (StreamConfig.pyrowaveBitrateKbps > 0 && StreamConfig.pyrowaveBitrateKbps <= 800000) {
+                StreamConfig.bitrate = StreamConfig.pyrowaveBitrateKbps;
+            }
         }
         else if ((StreamConfig.supportedVideoFormats & VIDEO_FORMAT_MASK_AV1) && strstr(response.payload, "AV1/90000")) {
             if ((serverInfo->serverCodecModeSupport & SCM_AV1_HIGH10_444) && (StreamConfig.supportedVideoFormats & VIDEO_FORMAT_AV1_HIGH10_444)) {
