@@ -475,6 +475,7 @@ int LiStartConnection(PSERVER_INFORMATION serverInfo, PSTREAM_CONFIGURATION stre
     memset(&HostPyrowaveCapabilities, 0, sizeof(HostPyrowaveCapabilities));
     VideoFecControlSupported = false;
     Ds5ExtensionMask = 0;
+    VideoCcfbSupported = false;
     memcpy(&StreamConfig, streamConfig, sizeof(StreamConfig));
     RemoteAddrString = strdup(serverInfo->address);
     if (StreamConfig.videoFecPercentage < -2 || StreamConfig.videoFecPercentage > 100) {

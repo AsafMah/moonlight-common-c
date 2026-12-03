@@ -125,6 +125,9 @@ target_compile_definitions(moonlight-common-c PRIVATE HAS_SOCKLEN_T)
 
 if (BUILD_TESTING)
   target_compile_definitions(moonlight-common-c PRIVATE LC_TESTING)
+  add_executable(rtp-ccfb-tests tests/RtpCcfbTest.c)
+  target_include_directories(rtp-ccfb-tests PRIVATE src)
+  add_test(NAME rtp-ccfb-tests COMMAND rtp-ccfb-tests)
   add_executable(control-only-cleanup-tests tests/ControlOnlyCleanupTest.c)
   target_include_directories(control-only-cleanup-tests PRIVATE src enet/include)
   target_compile_definitions(control-only-cleanup-tests PRIVATE HAS_SOCKLEN_T)
@@ -397,6 +400,13 @@ if (BUILD_TESTING)
 
   if(_common_c_type STREQUAL "STATIC_LIBRARY")
     add_executable(ds5-haptics-negotiation-tests tests/Ds5HapticsNegotiationTest.c)
+    if(WIN32 OR APPLE OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
+      add_executable(video-feedback-socket-tests tests/VideoFeedbackSocketTest.c)
+      target_include_directories(video-feedback-socket-tests PRIVATE enet/include)
+      target_compile_definitions(video-feedback-socket-tests PRIVATE HAS_SOCKLEN_T)
+      target_link_libraries(video-feedback-socket-tests PRIVATE moonlight-common-c)
+      add_test(NAME video-feedback-socket-tests COMMAND video-feedback-socket-tests)
+    endif()
     target_include_directories(ds5-haptics-negotiation-tests PRIVATE
       enet/include $<TARGET_PROPERTY:moonlight-common-c,INCLUDE_DIRECTORIES>)
     target_compile_definitions(ds5-haptics-negotiation-tests PRIVATE

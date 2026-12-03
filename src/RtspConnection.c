@@ -2,6 +2,7 @@
 #include "Limelight-internal.h"
 #include "Ds5ControlExtension.h"
 #include "Rtsp.h"
+#include "RtpCcfb.h"
 
 /* MAT playback confirmation is security/format critical: duplicates fail even
  * if they repeat the same value. Header names are ASCII case-insensitive. */
@@ -1651,6 +1652,8 @@ int performRtspHandshake(PSERVER_INFORMATION serverInfo) {
             Limelog("Reference frame invalidation is not supported by this host\n");
         }
 
+        VideoCcfbSupported = IS_SUNSHINE() && !StreamConfig.controlOnly &&
+            APP_VERSION_AT_LEAST(7, 1, 431) && ccfbOffered(response.payload);
         uint32_t fecVersion = 0;
         VideoFecControlSupported = IS_SUNSHINE() && NegotiatedVideoFormat != VIDEO_FORMAT_PYROWAVE &&
             parseSdpAttributeToUInt(response.payload, "x-ss-video[0].fecControlVersion", &fecVersion) && fecVersion == 1;

@@ -164,6 +164,7 @@ static void VideoReceiveThreadProc(void* context) {
     firstVideoWaitStartMs = PltGetMillis();
     while (!PltIsThreadInterrupted(&receiveThread)) {
         PRTP_PACKET packet;
+        bool staleEncryptedFrame = false;
 
         if (buffer == NULL) {
             buffer = (char*)malloc(bufferSize);
@@ -178,6 +179,7 @@ static void VideoReceiveThreadProc(void* context) {
                             encrypted ? encryptedBuffer : buffer,
                             receiveSize,
                             useSelect);
+        uint64_t arrivalUs = VideoCcfbSupported && err > 0 ? PltGetMicroseconds() : 0;
         if (err == LI_ER_RECV_HANDLED) {
             if (terminateIfVideoTrafficTimedOut()) {
                 break;
@@ -230,28 +232,11 @@ static void VideoReceiveThreadProc(void* context) {
         if (encrypted) {
             PENC_VIDEO_HEADER encHeader = (PENC_VIDEO_HEADER)encryptedBuffer;
 
-            // If this frame is below our current frame number, discard it before decryption
-            // to save CPU cycles decrypting FEC shards for a frame we already reassembled.
-            //
-            // Since this is happening _before_ decryption, this packet is not trusted yet.
-            // It's imperative that we do not mutate any state based on this packet until
-            // after it has been decrypted successfully!
-            //
-            // It's possible for an attacker to inject a fake packet that has any value of
-            // header fields they want, however this provides them no benefit because we will
-            // simply drop said packet here (if it's below the current frame number) or it
-            // will pass this check and be dropped during decryption (if contents is tampered)
-            // or after decryption in the RTP queue (if it's a replay of a previous authentic
-            // packet from the host).
-            //
-            // In short, an attacker spoofing this value via MITM or sending malicious values
-            // impersonating the host from off-link doesn't gain them anything. If they have
-            // a true MITM, they can DoS our connection by just dropping all our traffic, so
-            // tampering with packets to fail this check doesn't accomplish anything they
-            // couldn't already do. If they're not on-link, we just throw their malicious
-            // traffic away (as mentioned in the paragraph above) and continue accepting
-            // legitmate video traffic.
-            if (encHeader->frameNumber && LE32(encHeader->frameNumber) < RtpvGetCurrentFrameNumber(&rtpQueue)) {
+            // The outer frame number is only a hint for early discard. When
+            // CCFB is active, authenticate late packets too, record their wire
+            // arrival, then discard them before the reassembly queue.
+            staleEncryptedFrame = encHeader->frameNumber && LE32(encHeader->frameNumber) < RtpvGetCurrentFrameNumber(&rtpQueue);
+            if (staleEncryptedFrame && !VideoCcfbSupported) {
                 if (terminateIfVideoTrafficTimedOut()) {
                     break;
                 }
@@ -277,6 +262,16 @@ static void VideoReceiveThreadProc(void* context) {
         packet->sequenceNumber = BE16(packet->sequenceNumber);
         packet->timestamp = BE32(packet->timestamp);
         packet->ssrc = BE32(packet->ssrc);
+
+        if (VideoCcfbSupported && err >= (int)(MAX_RTP_HEADER_SIZE + sizeof(NV_VIDEO_PACKET)) &&
+                packet->header == (0x80 | FLAG_EXTENSION) && packet->ssrc == 0) {
+            PNV_VIDEO_PACKET video = (PNV_VIDEO_PACKET)(buffer + MAX_RTP_HEADER_SIZE);
+            connectionRecordVideoPacket(packet->sequenceNumber, LE32(video->frameIndex), arrivalUs, endpointRefresh.ecn.codepoint);
+        }
+        if (staleEncryptedFrame) {
+            if (terminateIfVideoTrafficTimedOut()) break;
+            continue;
+        }
 
         queueStatus = RtpvAddPacket(&rtpQueue, packet, err, (PRTPV_QUEUE_ENTRY)&buffer[decryptedSize]);
 
@@ -432,6 +427,9 @@ int startVideoStream(void* rendererContext, int drFlags) {
         return -1;
     }
 
+    if (VideoCcfbSupported) {
+        enableUdpEcn(rtpSocket, RemoteAddr.ss_family, &endpointRefresh.ecn);
+    }
     VideoCallbacks.start();
 
     err = PltCreateThread("VideoRecv", VideoReceiveThreadProc, NULL, &receiveThread);
