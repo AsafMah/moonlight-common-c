@@ -157,6 +157,11 @@ typedef struct _STREAM_CONFIGURATION {
     // RS FEC preference: -2=host default, -1=automatic, 0..100=fixed percentage.
     // Unsupported hosts ignore this preference. PyroWave uses its own protection.
     int videoFecPercentage;
+
+    // Optional PyroWave-specific bitrate (Kbps). Zero keeps bitrate for all
+    // codecs. When nonzero, use this only after PyroWave is negotiated; bitrate
+    // remains the safe legacy fallback. No new wire attribute is needed.
+    int pyrowaveBitrateKbps;
 } STREAM_CONFIGURATION, *PSTREAM_CONFIGURATION;
 
 // Initialize the stream configuration, including compatible host-default FEC.
