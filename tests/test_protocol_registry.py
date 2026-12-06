@@ -62,6 +62,22 @@ def allocation_errors(definitions, registry):
 
 
 class ProtocolRegistryTests(unittest.TestCase):
+    def test_controller_arrival_capabilities_have_unique_stable_bits(self):
+        header = (ROOT / "src" / "Limelight.h").read_text(encoding="utf-8")
+        flags = re.findall(
+            r"^\s*#define\s+(LI_CCAP_[A-Z0-9_]+)\s+(0x[0-9a-fA-F]+)\b",
+            header,
+            re.M,
+        )
+        values = {name: int(value, 16) for name, value in flags}
+        self.assertEqual(len(flags), len(values), "Duplicate capability identifiers")
+        self.assertEqual(len(values), len(set(values.values())), "Duplicate capability bits")
+        self.assertEqual(0x200, values["LI_CCAP_DS5_HAPTICS_PCM"])
+        self.assertEqual(0x400, values["LI_CCAP_DUALSENSE_IDENTITY"])
+        registry = (ROOT / "docs" / "protocol-extension-registry.md").read_text(encoding="utf-8")
+        for name in ("LI_CCAP_DS5_HAPTICS_PCM", "LI_CCAP_DUALSENSE_IDENTITY"):
+            self.assertRegex(registry, rf"\|\s*`{name}`\s*\|\s*`0x{values[name]:x}`\s*\|")
+
     def test_reconciled_high_bit_allocations_are_stable(self):
         expected = {
             "ML_FF_HOST_RESTART": 0x1000,

@@ -86,6 +86,29 @@ Authenticated endpoint probes provide reachability observations. The
 client keeps its original bound media sockets; quiet timeouts never create or
 promote a replacement socket.
 
+## Controller arrival capability bits
+
+These values are sent by the client in the `capabilities` argument of
+`LiSendControllerArrivalEvent()` (`LI_CCAP_*` in `Limelight.h`). They are
+separate from both feature-flag namespaces. Upstream assigns `0x01`–`0x100`.
+
+### Frozen fork assignments
+
+These values are already deployed in the fork ecosystem. They must not be
+reused or renumbered.
+
+| Identifier | Value | Used for |
+| --- | ---: | --- |
+| `LI_CCAP_DS5_HAPTICS_PCM` | `0x200` | The client can render authored DualSense stereo PCM feedback. |
+| `LI_CCAP_DUALSENSE_IDENTITY` | `0x400` | The physical controller is a DualSense, whether or not PCM haptics are active. Send it with `LI_CTYPE_PS`. |
+
+`0x400` is the Foundation controller-arrival extension. Foundation Sunshine
+assigns it as `dualsense_arrival_capability` in
+`src/platform/gamepad_selection.h`, and Moonlight macOS Enhanced already sends
+it. A host that selects the emulated controller type from the arrival reads
+either bit as "this is a DualSense" and keeps a PlayStation pad with neither on
+the legacy PlayStation fallback.
+
 ## Assigned control opcodes
 
 These opcodes are already assigned in the current `mic` protocol baseline.
